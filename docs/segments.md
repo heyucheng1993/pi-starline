@@ -20,6 +20,20 @@ The `git` pill carries the branch and its dirty markers together; the markers si
 | `↓`  | Behind     |
 | `⇕`  | Diverged   |
 
+### Repository overview
+
+Click the `git` pill or run `/starline git` to open a read-only, summary-only popup with three separated sections:
+
+- **Local:** modified, added, removed, untracked, renamed, staged/unstaged, conflicts, and stash counts. Copied and type-changed counts appear when relevant, as do an active Git operation or detached/unborn HEAD indicators. The overall changed-file total is not displayed.
+- **Submodules:** recursive total, clean worktrees, dirty worktrees (including untracked content), checkouts at a different commit, uninitialized modules, conflicts, and unavailable checks.
+- **Origin:** configured upstream and ahead/behind counts, based on local remote-tracking refs. This section follows the configured upstream even if its remote is not named `origin`; no fetch is performed.
+
+Counts can overlap: a file may be both staged and unstaged, and a submodule may be both dirty and checked out at a different commit. Added means tracked additions, not untracked files. Untracked files are counted individually rather than collapsed into directory counts. Main-repository counts exclude submodule entries and their internal files. Uninitialized submodules' descendants cannot be inspected.
+
+Headings use a bold accent; labels are muted, separators and zero counts subdued, and nonzero counts bold. Success colors identify additions/staged/clean/ahead counts, warnings identify modifications/dirty/behind counts, and error colors identify removals/conflicts. Colors follow the active Pi theme, including theme changes while the popup is open.
+
+The popup loads asynchronously and refreshes about every thirty seconds while open. Recursive checks run only on demand, with bounded subprocess concurrency, output limits, and timeouts. Failures are shown as unavailable, not partial file counts. Git optional index locks are disabled; the overview does not stage, switch branches, modify repositories, or make network requests. It never lists filenames, diffs, or stash messages.
+
 ## Runtime detection
 
 Detects Starship Nerd Font runtime/language modules, uses the Starship Nerd Font symbols, and keeps Starship-style defaults such as `bold green` for Node.js. By default Starline maps those styles through your active Pi theme; switch the Starship/footer color source to `terminal` in `/starline` if you want your terminal colorscheme to supply the exact ANSI colors.

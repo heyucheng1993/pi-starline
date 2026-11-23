@@ -1,90 +1,131 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { emptyGitStatus, type GitStatusSummary } from "../extensions/starline/git";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { emptyGitStatus } from "../extensions/starline/git";
 import { setActiveGitStatus } from "../extensions/starline/git-live";
-import { gitBubbleContent, pillActionFor } from "../extensions/starline/pill-actions";
+import {
+	parseOverview,
+	type RepoOverview,
+	readOverview,
+} from "../extensions/starline/git-overview";
+import { pillActionFor } from "../extensions/starline/pill-actions";
+import type { PillBubbleContent } from "../extensions/starline/pill-bubble";
 
-const status = (patch: Partial<GitStatusSummary> = {}): GitStatusSummary => ({
-	...emptyGitStatus(),
-	...patch,
+const bubble = vi.hoisted(() => ({
+	source: undefined as (() => PillBubbleContent) | undefined,
+	open: true,
+	refresh: vi.fn(),
+	closed: undefined as (() => void) | undefined,
+}));
+vi.mock("../extensions/starline/git-overview", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../extensions/starline/git-overview")>()),
+	readOverview: vi.fn(),
+}));
+vi.mock("../extensions/starline/pill-bubble", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../extensions/starline/pill-bubble")>()),
+	showPillBubble: vi.fn((_ctx, source) => {
+		bubble.source = source;
+		return {
+			isOpen: () => bubble.open,
+			refresh: bubble.refresh,
+			onClose: (callback: () => void) => {
+				bubble.closed = callback;
+			},
+		};
+	}),
+}));
+
+const fixture = (): RepoOverview => ({
+	files: parseOverview("# branch.head main\0# branch.oid abc1234\0? private-file.txt\0"),
+	stashes: 2,
+	submodules: {
+		total: 0,
+		clean: 0,
+		dirty: 0,
+		changed: 0,
+		uninitialized: 0,
+		conflicted: 0,
+		unknown: 0,
+		available: true,
+	},
+});
+const theme = { fg: (_tone: string, text: string) => text };
+const click = (currentTheme = theme) => {
+	const ctx = { cwd: "/project", ui: { theme: currentTheme } };
+	const action = pillActionFor("git");
+	expect(action).toBeTypeOf("function");
+	void action?.({ ctx: ctx as never, via: "click" });
+	return ctx;
+};
+
+beforeEach(() => {
+	vi.useFakeTimers();
+	vi.clearAllMocks();
+	bubble.source = undefined;
+	bubble.open = true;
+	bubble.closed = undefined;
+	vi.mocked(readOverview).mockResolvedValue(fixture());
+});
+afterEach(() => {
+	bubble.open = false;
+	bubble.closed?.();
+	vi.clearAllTimers();
+	vi.useRealTimers();
+	setActiveGitStatus(undefined);
 });
 
-afterEach(() => setActiveGitStatus(undefined));
-
-describe("git pill", () => {
-	it("has an action, so a click opens the bubble instead of falling through", () => {
-		expect(pillActionFor("git")).toBeTypeOf("function");
+describe("git pill overview action", () => {
+	it("opens immediately with loading content, then shows counts without paths", async () => {
+		setActiveGitStatus({ ...emptyGitStatus(), gitStateLabel: "REBASING" });
+		click();
+		expect(bubble.source?.().body.join("\n")).toContain("Reading file counts");
+		await vi.advanceTimersByTimeAsync(0);
+		const content = bubble.source?.();
+		expect(content?.title).toBe("Repository overview");
+		expect(content?.body).toContain("Untracked 1 · Renamed 0");
+		expect(content?.body).toContain("Operation: REBASING");
+		expect(content?.body.join("\n")).not.toContain("private-file");
+		expect(bubble.refresh).toHaveBeenCalledOnce();
 	});
 
-	it("says nothing is changed when the tree is clean", () => {
-		setActiveGitStatus(status({ branch: "main" }));
-		const content = gitBubbleContent();
-		expect(content.title).toBe("main");
-		expect(content.body).toEqual(["Working tree clean."]);
+	it("reports failed reads without an unhandled rejection", async () => {
+		vi.mocked(readOverview).mockRejectedValue(new Error("git unavailable"));
+		click();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(bubble.source?.().body).toEqual(["Repository status unavailable / timed out."]);
 	});
 
-	it("lists changed paths, staged kinds first, and counts them in the title", () => {
-		setActiveGitStatus(
-			status({
-				branch: "main",
-				changes: [
-					{ code: "?", path: "notes.md" },
-					{ code: "M", path: "src/app.ts" },
-					{ code: "A", path: "src/new.ts" },
-				],
+	it("resolves theme colors again when the open bubble renders", async () => {
+		const ctx = click();
+		await vi.advanceTimersByTimeAsync(0);
+		ctx.ui.theme = { fg: (tone, text) => `<${tone}>${text}</${tone}>` };
+		expect(bubble.source?.().body[0]).toContain("<accent>Local</accent>");
+	});
+
+	it("refreshes only every thirty seconds and stops when closed", async () => {
+		click();
+		await vi.advanceTimersByTimeAsync(29_000);
+		expect(readOverview).toHaveBeenCalledOnce();
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(readOverview).toHaveBeenCalledTimes(2);
+		bubble.open = false;
+		bubble.closed?.();
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(readOverview).toHaveBeenCalledTimes(2);
+	});
+
+	it("does not start overlapping reads or repaint after a pending read closes", async () => {
+		let resolve: ((overview: RepoOverview) => void) | undefined;
+		vi.mocked(readOverview).mockReturnValue(
+			new Promise((done) => {
+				resolve = done;
 			}),
 		);
-		const content = gitBubbleContent();
-		expect(content.title).toBe("main · 3 changed");
-		expect(content.body).toEqual([
-			"modified · src/app.ts",
-			"added · src/new.ts",
-			"untracked · notes.md",
-		]);
-		// The bubble ends on the last path: no footer row above the pill.
-		expect(content.hint).toBeUndefined();
-	});
-
-	it("summarises the paths past the twelfth", () => {
-		setActiveGitStatus(
-			status({
-				branch: "main",
-				changes: Array.from({ length: 14 }, (_, index) => ({
-					code: "M",
-					path: `file-${index}.ts`,
-				})),
-			}),
-		);
-		const body = gitBubbleContent().body;
-		expect(body).toHaveLength(13);
-		expect(body.at(-1)).toBe("+2 more");
-	});
-
-	it("reports ahead, behind and stashes above the file list", () => {
-		setActiveGitStatus(
-			status({
-				branch: "main",
-				ahead: 2,
-				behind: 1,
-				stashed: 1,
-				changes: [{ code: "M", path: "a.ts" }],
-			}),
-		);
-		expect(gitBubbleContent().body).toEqual(["2 ahead, 1 behind", "1 stash", "modified · a.ts"]);
-	});
-
-	it("names the detached HEAD and the operation in progress", () => {
-		setActiveGitStatus(
-			status({
-				commit: { oid: "abc1234", detached: true, tag: null },
-				gitStateLabel: "REBASING",
-			}),
-		);
-		const content = gitBubbleContent();
-		expect(content.title).toBe("HEAD");
-		expect(content.body).toEqual(["Operation: REBASING"]);
-	});
-
-	it("says so when nothing has been read yet", () => {
-		expect(gitBubbleContent().body).toEqual(["No repository in this project."]);
+		click();
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(readOverview).toHaveBeenCalledOnce();
+		bubble.open = false;
+		bubble.closed?.();
+		resolve?.(fixture());
+		await vi.advanceTimersByTimeAsync(0);
+		expect(bubble.refresh).not.toHaveBeenCalled();
 	});
 });

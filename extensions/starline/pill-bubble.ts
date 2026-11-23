@@ -253,7 +253,11 @@ function buildBubble(input: {
 		}
 	}
 
-	if (input.content.hint) lines.push(row(input.content.hint, DIM));
+	if (input.content.hint) {
+		for (const wrapped of wrapTextWithAnsi(input.content.hint, innerWidth)) {
+			lines.push(row(wrapped, DIM));
+		}
+	}
 
 	const tab = input.tab;
 	let bottom = BOX.bottomLeft;

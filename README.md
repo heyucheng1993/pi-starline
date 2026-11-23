@@ -19,7 +19,7 @@ Starline makes Pi's fullscreen mode feel like a finished terminal app:
 
 - Starship-style segments: directory, git, runtime (57 runtimes), model, context, cost, plus optional session name, `user@host`, time, OS, session duration and project version.
 - A colour palette with `$name` references; the bar is built from `pill.segments`, in your order.
-- One `git` pill: branch, dirty markers and any operation in progress together. Click it for the changed files, ahead/behind and stashes. The list is read-only, because an agent may be running in the same tree.
+- One `git` pill: branch, dirty markers and any operation in progress together. Click it for a summary-only repository overview: local change counts, recursive submodule health, and upstream ahead/behind. Theme-aware headings and count colors make the three sections easy to scan; no filenames, diffs, or stash messages are listed. The overview is read-only, because an agent may be running in the same tree.
 - One `context` pill: the percentage, and nothing else. Click it for the window size, tokens used, session in/out totals and the cache rate.
 - Other extensions' statuses from `ctx.ui.setStatus()` as pills, on either side or in the middle.
 - The model pill's icon spins while the agent works, and the pill counts the run's elapsed time; when the run ends the number stays as the total it reached.

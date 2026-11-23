@@ -18,6 +18,7 @@ import { statusCommandName } from "./config";
 import { collectContextBreakdown, contextBubbleContent, probeFor } from "./context-breakdown";
 import { activeContextSnapshot } from "./context-live";
 import { activeGitStatus } from "./git-live";
+import { overviewContent, type RepoOverview, readOverview } from "./git-overview";
 import {
 	cycleThinkingLevel,
 	readPendingMessages,
@@ -492,86 +493,56 @@ function showTps({ ctx, pill }: PillActionContext): void {
 	whileOpen(handle, () => handle.refresh());
 }
 
-/** How many changed paths the bubble lists before summarising the rest. */
-const MAX_LISTED_CHANGES = 12;
-/** The order the bubble groups changes in: what is staged first, then the rest. */
-const CHANGE_ORDER = ["M", "A", "R", "T", "D", "U", "?"];
-
-function changeLabel(code: string): string {
-	switch (code) {
-		case "?":
-			return "untracked";
-		case "U":
-			return "conflicted";
-		case "A":
-			return "added";
-		case "R":
-			return "renamed";
-		case "D":
-			return "deleted";
-		case "T":
-			return "type changed";
-		default:
-			return "modified";
-	}
-}
-
-/**
- * What the git pill says when clicked: the branch, what is ahead/behind, and the
- * changed paths. Read-only on purpose — there is no branch switch here and no
- * staging, because an agent may be running in the same tree.
- */
-export function gitBubbleContent(): PillBubbleContent {
-	const status = activeGitStatus();
-	if (!status) {
-		return { title: "Git", body: ["No repository in this project."] };
-	}
-
-	const body: string[] = [];
-	if (status.gitStateLabel) body.push(`Operation: ${status.gitStateLabel}`);
-	if (status.ahead > 0 || status.behind > 0) {
-		const parts: string[] = [];
-		if (status.ahead > 0) parts.push(`${status.ahead} ahead`);
-		if (status.behind > 0) parts.push(`${status.behind} behind`);
-		body.push(parts.join(", "));
-	}
-	if (status.stashed > 0) body.push(`${status.stashed} stash${status.stashed === 1 ? "" : "es"}`);
-
-	const changes = [...status.changes].sort(
-		(a, b) => CHANGE_ORDER.indexOf(a.code) - CHANGE_ORDER.indexOf(b.code),
-	);
-	for (const change of changes.slice(0, MAX_LISTED_CHANGES)) {
-		// The word rather than the porcelain letter: `?` alone is unreadable and
-		// the bubble has room for one small label per line.
-		body.push(
-			`${changeLabel(change.code)} · ${truncateToWidth(change.path, MAX_MESSAGE_COLUMNS, "…")}`,
-		);
-	}
-	if (changes.length > MAX_LISTED_CHANGES) {
-		body.push(`+${changes.length - MAX_LISTED_CHANGES} more`);
-	}
-	if (changes.length === 0 && body.length === 0) {
-		body.push("Working tree clean.");
-	}
-
-	// A detached HEAD has no branch to name it by, and the pill shows `HEAD` too.
-	const name = status.branch ?? (status.commit?.oid ? "HEAD" : "Git");
-	return {
-		title: changes.length > 0 ? `${name} · ${changes.length} changed` : name,
-		body,
-	};
-}
-
+/** Summary-only repository view. Expensive recursive checks run only while open. */
 function showGitChanges({ ctx, pill }: PillActionContext): void {
-	const status = activeGitStatus();
-	if (!status) {
-		if (ctx.hasUI) ctx.ui.notify("No git repository in this project", "info");
-		return;
-	}
-	// Live while open: the agent may touch files, and the next refresh re-reads
-	// them. Nothing here writes.
-	const handle = showPillBubble(ctx, gitBubbleContent, pill);
-	whileOpen(handle, () => handle.refresh());
+	let overview: RepoOverview | undefined;
+	let failed = false;
+	// Resolve theme colors at render time, not fetch time, so open popups follow
+	// theme changes without retaining old ANSI colors in cached repository data.
+	const handle = showPillBubble(
+		ctx,
+		() => {
+			const theme = ctx.ui.theme as unknown as ThemeLike;
+			return overview
+				? overviewContent(overview, activeGitStatus()?.gitStateLabel, theme)
+				: {
+						title: "Repository overview",
+						body: [
+							theme.fg(
+								failed ? "warning" : "muted",
+								failed
+									? "Repository status unavailable / timed out."
+									: "Reading file counts and submodule status…",
+							),
+						],
+					};
+		},
+		pill,
+	);
+	let reading = false;
+	let lastRead = 0;
+	const refresh = () => {
+		if (reading || !handle.isOpen() || Date.now() - lastRead < 30_000) return;
+		reading = true;
+		void readOverview(ctx.cwd)
+			.then(
+				(next) => {
+					overview = next;
+					failed = false;
+				},
+				() => {
+					overview = undefined;
+					failed = true;
+				},
+			)
+			.finally(() => {
+				reading = false;
+				lastRead = Date.now();
+				if (handle.isOpen()) handle.refresh();
+			});
+	};
+	refresh();
+	whileOpen(handle, refresh);
 }
 
 /**

@@ -143,8 +143,8 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	const state: FooterState = createInitialState(emptyGitStatus());
-	// The git pill's bubble reads the same object the footer draws from, so a
-	// click costs no extra \`git status\`.
+	// The footer keeps its lightweight cached status. The summary-only git
+	// bubble probes exact file counts and recursive submodules on demand.
 	setActiveGitStatus(state);
 	const sessionLifecycle = new SessionLifecycle();
 
