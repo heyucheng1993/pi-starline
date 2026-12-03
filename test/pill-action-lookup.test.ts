@@ -7,6 +7,11 @@ import { pillActionFor } from "../extensions/starline/pill-actions";
  * clickable pill only works for names that happen to be one word.
  */
 describe("pillActionFor", () => {
+	it("opens the cost action from mouse and keyboard lookups", () => {
+		expect(pillActionFor("cost")).toBeTypeOf("function");
+		expect(pillActionFor("COST")).toBe(pillActionFor("cost"));
+	});
+
 	it("finds a camelCase segment from the lowercased command argument", () => {
 		expect(pillActionFor("gitPr")).toBeTypeOf("function");
 		expect(pillActionFor("gitpr")).toBe(pillActionFor("gitPr"));

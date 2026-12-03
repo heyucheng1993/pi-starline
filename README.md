@@ -27,6 +27,8 @@ Starline makes Pi's fullscreen mode feel like a finished terminal app:
 
 **Clickable pills**
 
+- **Cost:** with GitHub Copilot selected, click for current account consumption as a progress bar, used/total credits and reset date. Also available as `/starline cost`. Uses Pi's existing Copilot OAuth login; reopening refreshes the data. Other providers show the Pi session estimate. Copilot consumption is account-wide (Business/Enterprise allowances may be shared), may lag recent requests, and relies on GitHub's internal client API, which can change. The footer's dollar amount remains a session estimate, not the Copilot bill.
+
 - **Model:** pick from your scoped models (the ones ctrl+p cycles).
 - **Thinking:** pick a level from the ones the model supports.
 - **Queue:** an inbox icon and a count while messages wait; click to read them.

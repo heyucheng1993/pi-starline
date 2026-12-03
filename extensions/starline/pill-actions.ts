@@ -17,6 +17,8 @@ import { truncateToWidth } from "@earendil-works/pi-tui";
 import { statusCommandName } from "./config";
 import { collectContextBreakdown, contextBubbleContent, probeFor } from "./context-breakdown";
 import { activeContextSnapshot } from "./context-live";
+import { readCopilotUsage } from "./copilot-usage";
+import { buildCostLabel, getUsageTotals } from "./format";
 import { activeGitStatus } from "./git-live";
 import { overviewContent, type RepoOverview, readOverview } from "./git-overview";
 import {
@@ -629,12 +631,39 @@ function commandPillAction(key: string): PillAction | undefined {
 	return ({ ctx }) => runConfiguredCommand(command, ctx);
 }
 
+/** Fetch only on demand; closing/replacing the bubble aborts the request. */
+async function showCost({ ctx, pill }: PillActionContext): Promise<void> {
+	const session = `Pi session estimate: ${buildCostLabel(getUsageTotals(ctx))}`;
+	if (ctx.model?.provider !== "github-copilot") {
+		showPillBubble(ctx, { title: "Cost", body: [session] }, pill);
+		return;
+	}
+	const controller = new AbortController();
+	let content: PillBubbleContent = {
+		title: "Copilot consumption",
+		body: ["Loading…"],
+	};
+	const handle = showPillBubble(ctx, () => content, pill);
+	handle.onClose(() => controller.abort());
+	try {
+		const lines = await readCopilotUsage(controller.signal);
+		content = { title: "Copilot consumption", body: lines };
+	} catch (error) {
+		content = {
+			title: "Copilot consumption",
+			body: [error instanceof Error ? error.message : "Copilot usage unavailable."],
+		};
+	}
+	if (handle.isOpen()) handle.refresh();
+}
+
 /**
  * Segment key → action. Segments with no entry are labels: a click on one is not
  * handled, so nothing is swallowed.
  */
 export const PILL_ACTIONS: Readonly<Partial<Record<string, PillAction>>> = {
 	context: showContext,
+	cost: showCost,
 	git: showGitChanges,
 	gitPr: ({ ctx, pill }) => {
 		showPulls(ctx, pill);
